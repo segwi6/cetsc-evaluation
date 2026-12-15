@@ -1,0 +1,18 @@
+<!doctype html><html lang="en"><head><title>Register · CETSC</title><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="icon" href="assets/logo.png"><link href="https://fonts.googleapis.com/css2?family=Fraunces:wght@500;600&family=Figtree:wght@400;600;700&display=swap" rel="stylesheet"><link rel="stylesheet" href="css/styles.css"><script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script><script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script><script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script><script src="js/core.js"></script></head><body><div class="auth"><section class="auth-hero"><img src="assets/logo.png" alt="CET Student Council logo"><h1>Peer Evaluation &amp; Performance Monitoring</h1><p>Fair, anonymous feedback after every event, so every officer can grow.</p></section>
+<section class="auth-form"><form id="f"><h2>Request an officer account</h2><div id="m"></div>
+<label>Full name<input id="n" required maxlength="80"></label><label>Email<input id="e" type="email" required></label>
+<label>Position<select id="pos" required><option value="">Select your position</option></select></label>
+<label>Password<span class="pw"><input id="p" type="password" required minlength="8" autocomplete="new-password"><button type="button" id="t">Show</button></span></label>
+<label>Confirm password<input id="c" type="password" required></label><p class="muted">At least 8 characters with a letter and a number.</p>
+<button class="btn dark" id="go">Submit request</button><p class="muted">Already approved? <a href="login.html">Sign in</a></p></form></section></div>
+<script>
+[...new Set(POSITIONS)].filter(x=>x!=="President").forEach(x=>$("#pos").insertAdjacentHTML("beforeend","<option>"+x+"</option>"));
+const m=(t,c)=>$("#m").innerHTML='<div class="msg '+c+'">'+t+'</div>';
+$("#t").onclick=()=>{const i=$("#p");i.type=i.type==="password"?"text":"password";$("#t").textContent=i.type==="password"?"Show":"Hide"};
+$("#f").onsubmit=async ev=>{ev.preventDefault();const p=$("#p").value;
+if(p!==$("#c").value)return m("Passwords do not match.","err");if(!/^(?=.*[A-Za-z])(?=.*\d).{8,}$/.test(p))return m("Password needs 8+ characters with a letter and a number.","err");
+$("#go").disabled=true;try{const c=await auth.createUserWithEmailAndPassword($("#e").value.trim(),p);
+await db.collection("users").doc(c.user.uid).set({fullName:$("#n").value.trim(),email:c.user.email,position:$("#pos").value,role:"officer",status:"pending",createdAt:TS()});
+await auth.signOut();location.href="login.html?s=pending"}
+catch(x){m(x.code==="auth/email-already-in-use"?"That email is already registered.":"Registration failed: "+x.message,"err");$("#go").disabled=false}};
+</script></body></html>

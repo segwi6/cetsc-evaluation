@@ -1,0 +1,32 @@
+<!doctype html><html lang="en"><head><title>Dashboard · CETSC</title><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="icon" href="assets/logo.png"><link href="https://fonts.googleapis.com/css2?family=Fraunces:wght@500;600&family=Figtree:wght@400;600;700&display=swap" rel="stylesheet"><link rel="stylesheet" href="css/styles.css"><script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script><script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script><script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script><script src="js/core.js"></script></head><body><script>
+(async()=>{const p=await guard();const v=shell(p,"dashboard.html","Dashboard");
+const [us,evs]=await Promise.all([db.collection("users").where("status","==","approved").get(),db.collection("events").get()]);
+const events=evs.docs.map(d=>({id:d.id,...d.data()})).filter(e=>e.status!=="draft");
+const evName=id=>events.find(e=>e.id===id)?.name||"Event";
+const stat=(n,l,d)=>'<div class="card stat"><b data-n="'+n+'" data-d="'+(d||0)+'">0</b><span>'+l+'</span></div>';
+if(p.role==="president"){
+ const [all,evals,pend]=await Promise.all([db.collection("users").get(),db.collection("evaluations").get(),db.collection("users").where("status","==","pending").get()]);
+ const officers=us.docs.map(d=>({id:d.id,...d.data()}));const ev=evals.docs.map(d=>d.data());
+ const open=events.filter(e=>["published","ongoing"].includes(e.status)||e.status==="closed");
+ const expected=open.length*officers.length*(officers.length-1);const rate=expected?ev.filter(x=>open.some(e=>e.id===x.eventId)).length/expected*100:0;
+ const by={};ev.forEach(x=>{const a=indAvg(x.ratings);if(a!=null)(by[x.targetUid]=by[x.targetUid]||[]).push(a)});
+ const rank=officers.map(o=>({o,a:mean(by[o.id]||[]),n:(by[o.id]||[]).length})).filter(r=>r.n).sort((a,b)=>b.a-a.a);
+ v.innerHTML='<div class="grid">'+stat(all.size,"Registered officers")+stat(officers.length,"Approved officers")+stat(events.filter(e=>e.status!=="archived").length,"Events published")+stat(ev.length,"Evaluations submitted")+stat(rate,"Completion rate (%)",1)+stat(pend.size,"Pending approvals")+'</div>'
+ +'<h2 class="sec">Account approvals</h2><div class="card" id="ap">'+(pend.empty?'<p class="muted">No pending requests.</p>':pend.docs.map(d=>{const u=d.data();return '<div class="row"><div><b>'+esc(u.fullName)+'</b><br><span class="muted">'+esc(u.position)+' · '+esc(u.email)+'</span></div><div><button class="btn sm" data-a="approved" data-id="'+d.id+'">Approve</button> <button class="btn sm bad" data-a="rejected" data-id="'+d.id+'">Reject</button></div></div>'}).join(""))+'</div>'
+ +'<h2 class="sec">Officer rankings</h2><div class="card tbl"><table><tr><th>#</th><th>Officer</th><th>Position</th><th>Overall average</th><th>Evaluations</th></tr>'+(rank.map((r,i)=>'<tr><td>'+(i+1)+'</td><td>'+esc(r.o.fullName)+'</td><td>'+esc(r.o.position)+'</td><td><b>'+fmtOf(r.a)+'</b></td><td>'+r.n+'</td></tr>').join("")||'<tr><td colspan=5 class="muted">No evaluations yet.</td></tr>')+'</table></div>';
+ v.onclick=async e=>{const b=e.target.closest("[data-a]");if(!b)return;b.disabled=true;try{await db.collection("users").doc(b.dataset.id).update({status:b.dataset.a});await audit(p,"account_"+b.dataset.a,b.dataset.id);toast("Account "+b.dataset.a);b.closest(".row").remove()}catch(x){toast("Action failed: "+x.message,1);b.disabled=false}};
+}else{
+ const fs=await db.collection("feedback").where("targetUid","==",p.uid).get();const f=fs.docs.map(d=>d.data());
+ const avgs=f.map(x=>indAvg(x.ratings)).filter(a=>a!=null);const ov=mean(avgs);
+ const evBy={};f.forEach(x=>{const a=indAvg(x.ratings);if(a!=null)(evBy[x.eventId]=evBy[x.eventId]||[]).push(a)});
+ const crit=CRITERIA.map((c,i)=>({c:c[0],a:mean(f.map(x=>x.ratings["c"+(i+1)]))}));
+ const mine=await db.collection("evaluations").where("evaluatorUid","==",p.uid).get();const done={};mine.docs.forEach(d=>done[d.data().eventId]=(done[d.data().eventId]||0)+1);
+ const need=Math.max(us.size-1,0);const open=events.filter(e=>isOpen(e));
+ v.innerHTML='<div class="grid"><div class="card stat"><b>'+fmt(ov)+'</b><span>Overall average / 10.000</span></div>'+stat(avgs.length,"Evaluations received")+stat(open.length,"Open events")+'</div>'
+ +'<h2 class="sec">Open events</h2><div class="card">'+(open.map(e=>{const d=done[e.id]||0,pc=need?d/need*100:0;return '<div class="row"><div><b>'+esc(e.name)+'</b><br><span class="muted">Deadline '+dstr(e.deadline)+' · '+d+'/'+need+'</span><div class="bar" style="width:260px;max-width:100%;margin-top:6px"><i data-w="'+pc+'"></i></div></div><a class="btn sm" href="evaluation.html?event='+e.id+'">'+(d>=need?"Review":"Evaluate")+'</a></div>'}).join("")||'<p class="muted">No evaluations are open right now.</p>')+'</div>'
+ +'<h2 class="sec">Average by event</h2><div class="card">'+(Object.entries(evBy).map(([id,a])=>'<div class="row"><span>'+esc(evName(id))+'</span><b>'+fmtOf(mean(a))+'</b></div>').join("")||'<p class="muted">No results yet.</p>')+'</div>'
+ +'<h2 class="sec">Criteria averages</h2><div class="card">'+crit.map(c=>'<div style="margin:.6rem 0"><div class="row" style="padding:0"><span>'+c.c+'</span><b>'+fmt(c.a)+'</b></div><div class="bar"><i data-w="'+(c.a?c.a*10:0)+'"></i></div></div>').join("")+'</div>'
+ +'<h2 class="sec">Anonymous feedback</h2><div class="card">'+(f.filter(x=>x.comment).map(x=>'<div class="cm"><span class="muted">'+esc(evName(x.eventId))+' · '+dstr(x.createdAt)+'</span><br>'+esc(x.comment)+'</div>').join("")||'<p class="muted">No written feedback yet.</p>')+'</div>';
+}
+$$("[data-n]").forEach(el=>countUp(el,+el.dataset.n,+el.dataset.d));animateBars()})();
+</script></body></html>

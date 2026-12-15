@@ -1,0 +1,41 @@
+rules_version = '2';
+service cloud.firestore {
+ match /databases/{db}/documents {
+  function signedIn(){return request.auth!=null;}
+  function me(){return get(/databases/$(db)/documents/users/$(request.auth.uid)).data;}
+  function approved(){return signedIn()&&me().status=='approved';}
+  function pres(){return approved()&&me().role=='president';}
+  function ok(v){return v is int&&v>=1&&v<=10;}
+  function validRatings(r){return r.keys().hasOnly(['c1','c2','c3','c4','c5','c6','c7','c8','c9','c10'])&&r.size()==10
+    &&ok(r.c1)&&ok(r.c2)&&ok(r.c3)&&ok(r.c4)&&ok(r.c5)&&ok(r.c6)&&ok(r.c7)&&ok(r.c8)&&ok(r.c9)&&ok(r.c10);}
+  match /users/{uid}{
+   allow read: if signedIn()&&(request.auth.uid==uid||approved());
+   allow create: if signedIn()&&request.auth.uid==uid&&request.resource.data.role=='officer'&&request.resource.data.status=='pending'
+     &&request.resource.data.keys().hasOnly(['fullName','email','position','role','status','createdAt']);
+   allow update: if pres(); // President role itself is set manually in the Firebase console
+  }
+  match /events/{id}{allow read: if approved(); allow write: if pres();}
+  // Private: only the evaluator (own submissions) and the President can read. Never editable.
+  match /evaluations/{id}{
+   allow read: if pres()||(signedIn()&&resource.data.evaluatorUid==request.auth.uid);
+   allow create: if approved()&&request.resource.data.evaluatorUid==request.auth.uid
+     &&request.resource.data.targetUid!=request.auth.uid
+     &&id==request.resource.data.eventId+'_'+request.auth.uid+'_'+request.resource.data.targetUid
+     &&get(/databases/$(db)/documents/events/$(request.resource.data.eventId)).data.status in ['published','ongoing']
+     &&get(/databases/$(db)/documents/users/$(request.resource.data.targetUid)).data.status=='approved'
+     &&validRatings(request.resource.data.ratings)
+     &&request.resource.data.comment is string&&request.resource.data.comment.size()<=1000
+     &&request.resource.data.keys().hasOnly(['eventId','evaluatorUid','targetUid','ratings','comment','feedbackId','createdAt']);
+   allow update, delete: if false;
+  }
+  // Anonymous copy: contains NO evaluator information. Target officer and President can read.
+  match /feedback/{fid}{
+   allow read: if pres()||(signedIn()&&resource.data.targetUid==request.auth.uid);
+   allow create: if approved()&&request.resource.data.keys().hasOnly(['eventId','targetUid','ratings','comment','createdAt'])
+     &&validRatings(request.resource.data.ratings)
+     &&getAfter(/databases/$(db)/documents/evaluations/$(request.resource.data.eventId+'_'+request.auth.uid+'_'+request.resource.data.targetUid)).data.feedbackId==fid;
+   allow update, delete: if false;
+  }
+  match /auditLogs/{id}{allow read, create: if pres(); allow update, delete: if false;}
+ }
+}
